@@ -11,12 +11,14 @@ import {
   pointerWithin,
   rectIntersection,
 } from "@dnd-kit/core";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Banknote,
   Check,
   ChevronDown,
+  CloudOff,
+  CloudUpload,
   Columns3,
   Download,
   GripVertical,
@@ -31,9 +33,12 @@ import {
   Snowflake,
   Coffee,
   TrendingUp,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { supabase } from "../supabase";
+import { applyUpdate, useUpdateReady } from "../pwa";
+import { ticket } from "./outbox";
 import { HopArt, Logo } from "./HopArt";
 import {
   categories,
@@ -102,10 +107,19 @@ function LineList({ lines }: { lines: Line[] }) {
 function TicketHead({ o }: { o: Order }) {
   return (
     <>
-      <span className="h-ticket-id">
-        <strong>#{o.no}</strong>
-        <small>{ago(o.created)}</small>
+      <span className={`h-ticket-id ${o.no ? "" : "is-provisional"}`}>
+        <strong>{ticket(o)}</strong>
+        <small>
+          {o.no > 0 && o.tag && <em title="Ticket given out offline">{o.tag} · </em>}
+          {ago(o.created)}
+        </small>
       </span>
+      {!!o.unsynced && (
+        <span className="h-unsynced" title="Saved on this device, not on the server yet">
+          <CloudOff size={14} aria-hidden="true" />
+          <span>Not synced</span>
+        </span>
+      )}
       <GripVertical className="h-grip" size={20} aria-hidden="true" />
     </>
   );
@@ -169,20 +183,17 @@ function DragTicket({
   o,
   move,
   cancel,
-  saving,
 }: {
   o: Order;
   move: (o: Order, s: Status) => void;
   cancel: (o: Order) => void;
-  saving: boolean;
 }) {
   const { setNodeRef, setActivatorNodeRef, attributes, listeners, isDragging } =
     useDraggable({ id: o.id });
   return (
     <article
       ref={setNodeRef}
-      className={`h-ticket ${isDragging ? "is-source" : ""} ${saving ? "is-saving" : ""}`}
-      aria-busy={saving}
+      className={`h-ticket ${isDragging ? "is-source" : ""} ${o.unsynced ? "is-unsynced" : ""}`}
       onMouseDown={(e) => {
         if (!(e.target as Element).closest("button, a, input"))
           listeners?.onMouseDown?.(e);
@@ -198,7 +209,7 @@ function DragTicket({
             {...attributes}
             {...listeners}
             className="h-ticket-head"
-            aria-label={`Move order ${o.no}`}
+            aria-label={`Move order ${ticket(o)}`}
           >
             <TicketHead o={o} />
           </button>
@@ -248,8 +259,23 @@ export default function HopApp({ userId }: { userId: string }) {
   const [dragging, setDragging] = useState<number | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
   const [day, setDay] = useState<string | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const dragVersion = useRef<number | undefined>(undefined);
   const [, tick] = useState(0);
+  const updateReady = useUpdateReady();
+  // Counter and board fill the screen exactly: make room for whatever banners
+  // are showing so the confirm button never drops below the fold.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const bannersRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bannersRef.current;
+    if (!el) return;
+    const fit = () => rootRef.current?.style.setProperty("--banners", `${el.offsetHeight}px`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => write(`hop-draft-${userId}`, basket), [basket, userId]);
   useEffect(() => write("hop-temp", temp), [temp]);
@@ -261,7 +287,7 @@ export default function HopApp({ userId }: { userId: string }) {
   }, []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(""), 2600);
+    const t = setTimeout(() => setToast(""), toast.startsWith("Saved offline") ? 8000 : 2600);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -310,21 +336,48 @@ export default function HopApp({ userId }: { userId: string }) {
   const units = basket.reduce((n, l) => n + l.qty, 0);
   const basketTotal = sum(basket);
   const confirm = async () => {
-    const id = await hop.checkout(basket, payment, note);
-    if (id !== null) {
+    const saved = await hop.checkout(basket, payment, note);
+    if (saved) {
       setBasket([]);
       setNote("");
       setPayment("UPI");
       setSheet(false);
-      setToast("Order saved · it’s on the board");
+      setToast(
+        saved.tag
+          ? `Saved offline · ticket ${saved.tag} · syncs when back online`
+          : "Order saved · it’s on the board",
+      );
     }
+  };
+  // An order the server refused (e.g. an item went off the menu while offline):
+  // put it back in the basket to fix and save again, or remove it.
+  const reEnter = async (id: string) => {
+    const o = hop.attention.find((x) => x.id === id);
+    if (!o) return;
+    if (basket.length && !window.confirm("Replace the order you’re building with this one?")) return;
+    setBasket(o.lines.map((l) => ({ ...l, key: uuid() })));
+    setPayment(o.payment);
+    setNote(o.note);
+    setTab("Counter");
+    setSheet(true);
+    await hop.dismiss(id);
+  };
+  const discard = async (id: string) => {
+    const o = hop.attention.find((x) => x.id === id);
+    if (
+      o &&
+      window.confirm(
+        `Remove ${o.tag ?? "this order"} (${money(sum(o.lines))}, ${o.payment})? It was never saved on the server, so it won’t appear in sales.`,
+      )
+    )
+      await hop.dismiss(id);
   };
 
   // ---- board
   const move = async (o: Order, status: Status, version?: number) => {
     if (await hop.move(o.id, status, version))
       setToast(
-        `#${o.no} → ${columns.find((c) => c.status === status)?.title ?? status}`,
+        `${ticket(o)} → ${columns.find((c) => c.status === status)?.title ?? status}`,
       );
   };
   const live = orders.filter((o) => o.status !== "Cancelled");
@@ -415,7 +468,7 @@ export default function HopApp({ userId }: { userId: string }) {
       ...inDay.flatMap((o) =>
         o.lines.map((l) => [
           istDay(o.created),
-          o.no,
+          o.no || `${o.tag ?? "new"} (not synced)`,
           new Date(o.created).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }),
           `"${l.item.name}"`,
           l.option,
@@ -439,10 +492,40 @@ export default function HopApp({ userId }: { userId: string }) {
 
   const maxHour = Math.max(1, ...stats.hours.map(([, v]) => v.orders));
   const maxTop = Math.max(1, ...stats.top.map(([, v]) => v.qty));
-  const status = hop.loading ? "Connecting" : hop.synced ? "Live" : "Offline";
+  const status = hop.loading
+    ? "Connecting"
+    : !hop.synced
+      ? "Offline"
+      : hop.unsynced
+        ? "Syncing"
+        : "Live";
+  const since = hop.lastSync
+    ? new Date(hop.lastSync).toLocaleTimeString("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "";
+  const signOut = async () => {
+    if (basket.length) return setToast("Finish or clear the current order first");
+    if (hop.attention.length) return setToast("Re-enter or remove the orders that weren’t saved first");
+    if (hop.unsynced && !hop.needsSignIn)
+      return setToast("Wait until everything has synced before signing out");
+    // Signing out needs the server; staff couldn't sign back in offline anyway.
+    if (!hop.synced && !hop.needsSignIn) return setToast("Connect to the internet to sign out");
+    if (
+      hop.unsynced &&
+      !window.confirm(
+        `${hop.unsynced} change(s) haven’t reached the server. They stay on this device and send after you sign in again with this account. Sign out?`,
+      )
+    )
+      return;
+    if (!hop.unsynced) await hop.forget();
+    void supabase!.auth.signOut();
+  };
 
   return (
-    <div className="hop">
+    <div className="hop" ref={rootRef}>
       <div className="h-stripe" aria-hidden="true" />
       <header className="h-header">
         <a className="h-brand" href="/hop" aria-label="Busy Brewing at Horn OK Please">
@@ -473,44 +556,90 @@ export default function HopApp({ userId }: { userId: string }) {
           ))}
         </nav>
         <div className="h-session">
-          <span className={`h-status is-${status.toLowerCase()}`}>
-            <i />
+          <span
+            className={`h-status is-${status.toLowerCase()}`}
+            title={hop.unsynced ? `${hop.unsynced} change(s) saved on this device, waiting to sync` : undefined}
+          >
+            {status === "Offline" ? <CloudOff size={14} /> : status === "Syncing" ? <CloudUpload size={14} /> : <i />}
             {status}
+            {hop.unsynced > 0 && <b>{hop.unsynced}</b>}
           </span>
           <button
             className="h-icon-btn"
             aria-label="Sign out"
             title="Sign out"
-            onClick={() => {
-              if (basket.length || hop.pending) {
-                setToast("Finish or clear the current order first");
-                return;
-              }
-              void supabase!.auth.signOut();
-            }}
+            onClick={() => void signOut()}
           >
             <LogOut size={18} />
           </button>
         </div>
       </header>
 
-      {hop.error && (
-        <div className="h-banner" role="alert">
-          <span>{hop.error}</span>
-          <button onClick={() => (hop.clearError(), hop.refresh())}>Refresh</button>
-        </div>
-      )}
-      {hop.pending && (
-        <div className="h-banner is-warn" role="status">
-          <span>The last order needs confirming. It will never be saved twice.</span>
-          <button disabled={hop.submitting} onClick={confirm}>
-            {hop.submitting ? "Checking…" : "Retry"}
-          </button>
-        </div>
-      )}
+      <div className="h-banners" ref={bannersRef}>
+        {!hop.loading && !hop.synced && (
+          <div
+            className="h-banner is-offline"
+            role="status"
+            title={since ? `Orders from other devices as of ${since}` : undefined}
+          >
+            <CloudOff size={18} aria-hidden="true" />
+            <span>
+              <strong>Offline</strong> · orders save on this device and sync by themselves
+              {hop.unsynced > 0 && <b> · {plural(hop.unsynced, "change")} waiting</b>}
+              {since && <small>Other devices as of {since}</small>}
+            </span>
+            <button onClick={() => (void hop.sync(), void hop.refresh())}>Retry</button>
+          </div>
+        )}
+        {hop.needsSignIn && hop.unsynced > 0 && (
+          <div className="h-banner is-warn" role="alert">
+            <TriangleAlert size={18} aria-hidden="true" />
+            <span>
+              The server didn’t accept this sign-in, so {plural(hop.unsynced, "saved change")} can’t be
+              sent. They’re safe on this device: sign out and back in with this account while online.
+            </span>
+            <button onClick={() => void signOut()}>Sign out</button>
+          </div>
+        )}
+        {!hop.durable && (
+          <div className="h-banner is-warn" role="alert">
+            <TriangleAlert size={18} aria-hidden="true" />
+            <span>
+              This browser can’t store orders offline. Keep this tab open until everything has synced.
+            </span>
+          </div>
+        )}
+        {hop.attention.map((o) => (
+          <div key={o.id} className="h-banner" role="alert">
+            <TriangleAlert size={18} aria-hidden="true" />
+            <span>
+              <strong>{o.tag ? `Order ${o.tag}` : "An order"} wasn’t saved</strong> (
+              {money(sum(o.lines))}, {o.payment}): {o.failed} Re-enter it to fix and save it again.
+            </span>
+            <span className="h-banner-actions">
+              <button className="is-quiet" onClick={() => void discard(o.id)}>
+                Remove
+              </button>
+              <button onClick={() => void reEnter(o.id)}>Re-enter</button>
+            </span>
+          </div>
+        ))}
+        {hop.error && (
+          <div className="h-banner" role="alert">
+            <span>{hop.error}</span>
+            <button onClick={() => (hop.clearError(), void hop.sync(), void hop.refresh())}>OK</button>
+          </div>
+        )}
+        {updateReady && (
+          <div className="h-banner is-info" role="status">
+            <span>A new version of the counter is ready.</span>
+            <button onClick={applyUpdate}>Update</button>
+          </div>
+        )}
+      </div>
 
       {tab === "Counter" && (
-        <main className={`h-counter ${hop.pending || hop.submitting ? "is-locked" : ""}`}>
+        <main className={`h-counter ${hop.submitting ? "is-locked" : ""}`}>
           <section className="h-catalog">
             <div className="h-controls">
               <div className="h-cats" role="tablist" aria-label="Menu sections">
@@ -625,7 +754,13 @@ export default function HopApp({ userId }: { userId: string }) {
                   </div>
                 </section>
               ))}
-              {!groups.length && (
+              {!menu.length && !hop.loading && (
+                <div className="h-empty">
+                  <CloudOff size={26} />
+                  <p>The menu isn’t on this device yet. Connect to the internet once to load it.</p>
+                </div>
+              )}
+              {!groups.length && menu.length > 0 && (
                 <div className="h-empty">
                   <Snowflake size={26} />
                   <p>
@@ -736,7 +871,7 @@ export default function HopApp({ userId }: { userId: string }) {
               </div>
               <button
                 className="h-confirm"
-                disabled={!basket.length || hop.submitting || hop.loading || !hop.synced}
+                disabled={!basket.length || hop.submitting}
                 onClick={confirm}
               >
                 <span>{hop.submitting ? "Saving…" : `${payment} received`}</span>
@@ -793,7 +928,6 @@ export default function HopApp({ userId }: { userId: string }) {
                             setCancelling(x);
                             setReason("");
                           }}
-                          saving={hop.saving.has(o.id)}
                         />
                       ))}
                       {!list.length && <p className="h-column-empty">{c.hint}</p>}
@@ -940,8 +1074,16 @@ export default function HopApp({ userId }: { userId: string }) {
                 </thead>
                 <tbody>
                   {inDay.map((o) => (
-                    <tr key={o.id} className={o.status === "Cancelled" ? "is-cancelled" : ""}>
-                      <td>{o.no}</td>
+                    <tr
+                      key={o.id}
+                      className={`${o.status === "Cancelled" ? "is-cancelled" : ""} ${o.unsynced ? "is-unsynced" : ""}`}
+                    >
+                      <td>
+                        {o.no || o.tag || "…"}
+                        {!!o.unsynced && (
+                          <CloudOff size={12} aria-label="Not synced yet" className="h-row-unsynced" />
+                        )}
+                      </td>
                       <td>
                         {new Date(o.created).toLocaleTimeString("en-IN", {
                           timeZone: "Asia/Kolkata",
@@ -958,7 +1100,6 @@ export default function HopApp({ userId }: { userId: string }) {
                       <td>
                         <button
                           className="h-link"
-                          disabled={hop.saving.has(o.id)}
                           onClick={() =>
                             o.status === "Cancelled"
                               ? void move(o, "Queued")
@@ -980,7 +1121,7 @@ export default function HopApp({ userId }: { userId: string }) {
       {cancelling && (
         <div
           className="h-modal"
-          onClick={() => !hop.saving.has(cancelling.id) && setCancelling(null)}
+          onClick={() => !cancelBusy && setCancelling(null)}
         >
           <section
             role="dialog"
@@ -989,7 +1130,7 @@ export default function HopApp({ userId }: { userId: string }) {
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.key === "Escape" && setCancelling(null)}
           >
-            <h2 id="h-cancel-title">Cancel order #{cancelling.no}?</h2>
+            <h2 id="h-cancel-title">Cancel order {ticket(cancelling)}?</h2>
             <p>
               It leaves the board but stays in the order book. The {money(cancelling.total)}{" "}
               payment is not refunded by the app.
@@ -1015,16 +1156,21 @@ export default function HopApp({ userId }: { userId: string }) {
               </button>
               <button
                 className="h-danger"
-                disabled={!reason.trim() || hop.saving.has(cancelling.id)}
+                disabled={!reason.trim() || cancelBusy}
                 onClick={async () => {
                   const o = cancelling;
-                  if (await hop.cancel(o, reason.trim())) {
-                    setCancelling(null);
-                    setToast(`#${o.no} cancelled`);
+                  setCancelBusy(true);
+                  try {
+                    if (await hop.cancel(o, reason.trim())) {
+                      setCancelling(null);
+                      setToast(`${ticket(o)} cancelled`);
+                    }
+                  } finally {
+                    setCancelBusy(false);
                   }
                 }}
               >
-                {hop.saving.has(cancelling.id) ? "Cancelling…" : "Cancel order"}
+                {cancelBusy ? "Cancelling…" : "Cancel order"}
               </button>
             </div>
           </section>
