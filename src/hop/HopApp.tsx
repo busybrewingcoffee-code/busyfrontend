@@ -588,7 +588,7 @@ export default function HopApp({ userId }: { userId: string }) {
               {hop.unsynced > 0 && <b> · {plural(hop.unsynced, "change")} waiting</b>}
               {since && <small>Other devices as of {since}</small>}
             </span>
-            <button onClick={() => (void hop.sync(), void hop.refresh())}>Retry</button>
+            <button onClick={hop.retry}>Retry</button>
           </div>
         )}
         {hop.needsSignIn && hop.unsynced > 0 && (
@@ -599,6 +599,16 @@ export default function HopApp({ userId }: { userId: string }) {
               sent. They’re safe on this device: sign out and back in with this account while online.
             </span>
             <button onClick={() => void signOut()}>Sign out</button>
+          </div>
+        )}
+        {hop.synced && hop.syncProblem && hop.unsynced > 0 && !hop.needsSignIn && (
+          <div className="h-banner is-warn" role="status">
+            <TriangleAlert size={18} aria-hidden="true" />
+            <span>
+              {plural(hop.unsynced, "saved change")} can’t be sent yet: {hop.syncProblem} They’re safe
+              on this device and will keep retrying.
+            </span>
+            <button onClick={hop.retry}>Retry</button>
           </div>
         )}
         {!hop.durable && (
