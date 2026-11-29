@@ -35,7 +35,7 @@ Staff can read shared data but cannot write tables directly. `create_order` vali
 
 `move_order` locks the row, checks the expected version and logs the change atomically. Both buttons and drag/drop use it. Drag captures the version at pickup. Any of the four board columns is a valid destination, including moving backwards. Duplicate mutations are idempotent. Conflicts roll back the optimistic UI and refresh; they are not automatically retried over another staff member's action.
 
-The client polls every five seconds while visible and refreshes on reconnect/focus. Requests are serialized for each ticket. Version checks prevent a late read from rolling back an acknowledged change. This is online-first, not a full offline queue. Draft baskets are local to each signed-in browser. Uncertain checkouts are durably saved before sending, and remain locked for retry with the same submission UUID, even after reload. Confirm payment only after verifying cash or UPI receipt; the app does not process or verify payments.
+The client polls every five seconds while visible and refreshes on reconnect/focus. Requests are serialized for each ticket. Version checks prevent a late read from rolling back an acknowledged change. `/staff` is online-first, not a full offline queue (`/hop` has one: see Offline mode). Draft baskets are local to each signed-in browser. Uncertain checkouts are durably saved before sending, and remain locked for retry with the same submission UUID, even after reload. Confirm payment only after verifying cash or UPI receipt; the app does not process or verify payments.
 
 Summary and CSV include all stored event orders, not only today's sales. Orders are fetched in pages so the server row limit does not truncate totals.
 
@@ -49,7 +49,7 @@ No public sign-up is provided. Supabase's Auth signup endpoint may still be enab
 
 ## Verification
 
-`npm test`: four hook tests covering uncertain checkout retry across remount, duplicate submit blocking, stale drag rollback and editing after validation failure.
+`npm test`: hook tests for `/staff` (uncertain checkout retry across remount, duplicate submit blocking, stale drag rollback, editing after validation failure) and for `/hop` offline mode (`tests/hop-offline.test.tsx`: orders kept across reload and synced in order, lost answer resent once, offline moves replayed against server versions, conflicting change dropped and reported, refused order kept for re-entry, opening from the device copy, no requests without a session, migration of an uncertain checkout from the previous version, no drop on a network blip).
 
 `tests/database.sql`: transaction-scoped fixtures, rolled back after verification. Covers menu count, authoritative totals, duplicate/reused submission IDs, atomic rollback, quantity/option validation, version conflicts, idempotent mutations, reverse moves, direct-write denial, and anonymous/unapproved access denial. Run via Supabase SQL tooling. Identity sequences may have harmless gaps after rollback.
 
@@ -73,6 +73,24 @@ Local preview against a mock copy of the database (never production):
 ```sh
 node scripts/mock-api.mjs          # loads ~/BBC/Backups/*.json if present + all migrations
 npm run dev:mock                   # http://localhost:5190/hop, or the Mac's Wi-Fi IP from phones
+npm run preview:mock               # production build with offline mode, http://localhost:5190/hop
 ```
+
+## Offline mode (`/hop`)
+
+The HOP counter keeps working with a weak or no connection, and installs as an app.
+
+- **Orders and changes are saved on the device first** (IndexedDB), shown at once, and sent to the server in the order they were made whenever it can be reached. Online, an order is confirmed by the server within about 2.5 s as before; if not, it's kept on the device and the toast gives a provisional ticket (`L1`, `L2`… per device, per day) to tell the customer. After syncing the ticket shows its real number with the provisional one under it (`#57` / `L3`) on that device.
+- **Nothing is saved twice.** Each queued change reuses the server's existing idempotency: the create request ID and the move/cancel mutation ID. A lost answer, reload or crash just resends the same change. No database changes were needed.
+- **Moves and cancels work offline**, including on orders not yet synced. They replay against the server's version; if another device changed the order first, the offline change is dropped and staff are told (never forced over someone else's action).
+- **Refused orders aren't lost.** If the server refuses an offline order (e.g. an item was made unavailable meanwhile), it stays in a banner with *Re-enter* (back into the basket) and *Remove*. Refused while online, nothing is saved and the basket stays, as before.
+- **Opening offline:** the app itself is cached by a service worker (`src/service-worker.js`, generated into `dist/sw.js` with the exact file list of each build), plus the last menu and orders read from the server. A device that has already signed in and been approved opens the counter offline, even after the login token has expired; the server still checks every change when it syncs. The first sign-in on a device needs a connection.
+- **Status:** header shows *Live*, *Syncing · n* or *Offline · n* (also on phones), and an offline banner. Unsynced tickets are dashed and marked *Not synced*; they count in Sales and the CSV marks them `(not synced)`.
+- **Sign-out** waits until everything has synced (and needs a connection), so a device can't lock itself out with orders on it. Signing out clears the cached menu and orders from the device.
+- **Updates:** a new deploy downloads in the background; a banner offers *Update* (queued work is kept).
+
+Install it: open `/hop` once online, then Android Chrome → menu → *Install app*; iPhone Safari → Share → *Add to Home Screen*. On iPhone the installed app has its own storage, so sign in inside the installed app while online. Installing also protects the saved data from the browser's storage clean-up.
+
+Limits: other devices see offline orders only once both have synced; provisional tickets are only shown on the device that issued them. `/staff` (Pujo) is unchanged and online-first. Service workers only run on `https` or `localhost`, so test offline loading at `http://localhost:5190/hop` (a phone on the LAN IP still gets the offline queue, but not offline loading).
 
 `tests/hop-db.test.ts` applies the migration to the real backup and checks old totals are untouched.
