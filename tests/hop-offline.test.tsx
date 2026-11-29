@@ -43,6 +43,8 @@ const server = {
   mutations: new Set<string>(),
   /** Apply the next create but lose the answer, like a dropped connection. */
   loseNextAnswer: false,
+  /** Answer every write with this server error (reads still work). */
+  failWith: null as null | { code: string; message: string; status: number },
 };
 const offline = () => ({
   data: null,
@@ -57,6 +59,12 @@ const fail = (code: string, message: string, status: number) => ({
 const ok = (data: unknown) => ({ data, error: null, status: 200 });
 function rpc(fn: string, a: Row) {
   if (!server.online) return offline();
+  if (server.failWith)
+    return fail(
+      server.failWith.code,
+      server.failWith.message,
+      server.failWith.status,
+    );
   if (fn === "create_event_order") {
     const known = server.orders.find((o) => o.request_id === a.p_request_id);
     if (known) return ok(known.id);
@@ -117,6 +125,7 @@ beforeEach(async () => {
   server.orders = [];
   server.mutations = new Set();
   server.loseNextAnswer = false;
+  server.failWith = null;
   const ops = await listOps<Op>();
   await writeOps(
     [],
@@ -359,6 +368,48 @@ describe("offline orders", () => {
       }),
     );
     expect(await listOps()).toHaveLength(0);
+  });
+
+  it("lets the login renew straight away when the connection comes back", async () => {
+    // supabase-js otherwise waits up to a minute after a failed refresh: measured
+    // up to ~55 s of not syncing after reconnecting from a long outage.
+    const auth = mocks.auth as any;
+    await open();
+    auth.lastRefreshFailure = {
+      refreshToken: "t",
+      result: {},
+      expiresAt: Date.now() + 60_000,
+    };
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(auth.lastRefreshFailure).toBe(null);
+    delete auth.lastRefreshFailure;
+  });
+
+  it("says why changes are waiting when the server keeps answering with an error, and keeps them", async () => {
+    const h = await open();
+    server.failWith = {
+      code: "XX000",
+      message: "Internal server error",
+      status: 500,
+    };
+    let saved: any;
+    await act(async () => {
+      saved = await h.result.current.checkout([line()], "Cash", "");
+    });
+    expect(saved).toEqual({ tag: "L1" });
+    expect(h.result.current.syncProblem).toBe("Internal server error");
+    expect(h.result.current.synced).toBe(true); // the connection works: not "Offline"
+    expect(await listOps()).toHaveLength(1);
+
+    server.failWith = null;
+    await act(async () => {
+      await h.result.current.sync();
+    });
+    await waitFor(() => expect(h.result.current.unsynced).toBe(0));
+    expect(h.result.current.syncProblem).toBe("");
+    expect(server.orders).toHaveLength(1);
   });
 
   it("online orders are confirmed by the server straight away", async () => {

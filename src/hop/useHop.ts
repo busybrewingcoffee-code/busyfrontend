@@ -60,6 +60,15 @@ const keys = (u: string) => ({
 /** Wait this long for the server before treating a new order as saved offline. */
 export const QUICK_SAVE_MS = 2500;
 const TAG_DAYS = 3;
+// After a long outage the login token has usually expired, and after a failed
+// refresh supabase-js waits up to a minute before trying again. Measured: that
+// held back syncing for up to ~55 s after reconnecting. When the connection is
+// back (or staff tap Retry), let it try at once. supabase-js is pinned, so the
+// field exists; if it's ever renamed this does nothing and the minute applies.
+const retryLoginNow = () => {
+  const auth = db.auth as unknown as { lastRefreshFailure?: unknown };
+  if ("lastRefreshFailure" in auth) auth.lastRefreshFailure = null;
+};
 /** The browser knows there's no network (it can't know the opposite for sure). */
 const knownOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
 class Failure extends Error {
@@ -137,6 +146,7 @@ export function useHop(userId: string) {
     [synced, setSynced] = useState(false),
     [syncing, setSyncing] = useState(false),
     [needsSignIn, setNeedsSignIn] = useState(false),
+    [syncProblem, setSyncProblem] = useState(""),
     [submitting, setSubmitting] = useState(false),
     [lastSync, setLastSync] = useState(0);
   const serverRef = useRef(server),
@@ -323,7 +333,7 @@ export function useHop(userId: string) {
     const release = () => {
       for (const op of queue) waiters.current.get(op.id)?.({});
     };
-    if (!queue.length) return;
+    if (!queue.length) return setSyncProblem("");
     if (knownOffline()) return release();
     const s = await session();
     if (s !== "ok") {
@@ -363,12 +373,16 @@ export function useHop(userId: string) {
       if (!res.error) {
         progressed = true;
         setNeedsSignIn(false);
+        setSyncProblem("");
         queue.splice(0, queue.length, ...(await settle(op, res.data, queue.slice(1))));
         continue;
       }
       const outcome = classify(res.error, res.status);
       if (outcome === "retry" || outcome === "auth") {
-        setSynced(false);
+        // An error answer means the connection works: say why it's waiting.
+        // No answer at all means we're offline.
+        if (res.status) setSyncProblem(message(res.error));
+        else setSynced(false);
         if (outcome === "auth") setNeedsSignIn(true);
         break;
       }
@@ -610,13 +624,17 @@ export function useHop(userId: string) {
       void refresh();
       void syncRef.current();
     }, 5000);
+    const reconnected = () => {
+      retryLoginNow();
+      wake();
+    };
     const wake = () => {
       void syncRef.current();
       void refresh();
     };
     const offline = () => setSynced(false);
     const stopWatching = store.onOpsChanged(() => void reloadOps());
-    window.addEventListener("online", wake);
+    window.addEventListener("online", reconnected);
     window.addEventListener("offline", offline);
     document.addEventListener("visibilitychange", wake);
     return () => {
@@ -624,7 +642,7 @@ export function useHop(userId: string) {
       epoch.current++;
       clearInterval(timer);
       stopWatching();
-      window.removeEventListener("online", wake);
+      window.removeEventListener("online", reconnected);
       window.removeEventListener("offline", offline);
       document.removeEventListener("visibilitychange", wake);
     };
@@ -779,7 +797,15 @@ export function useHop(userId: string) {
     checkout,
     dismiss,
     forget,
+    /** Why queued changes can't be sent, when the server keeps refusing for now. */
+    syncProblem,
     refresh,
     sync,
+    /** Try the server right now (the "Retry" button). */
+    retry: () => {
+      retryLoginNow();
+      void sync();
+      void refresh();
+    },
   };
 }
