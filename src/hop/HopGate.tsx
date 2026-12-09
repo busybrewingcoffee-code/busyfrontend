@@ -170,11 +170,7 @@ export default function HopGate() {
       <section className="h-auth-card">
         <Logo full className="h-logo-full" />
         <p className="h-eyebrow">{CURRENT.name.toUpperCase()}</p>
-        <h1>
-          A little busy.
-          <br />
-          Welcome back.
-        </h1>
+        <h1>Welcome back.</h1>
         <p>Sign in to open the counter.</p>
         {!supabase ? (
           <p role="alert">Workspace connection is not configured yet.</p>
