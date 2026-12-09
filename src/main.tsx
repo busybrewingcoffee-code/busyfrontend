@@ -7,15 +7,16 @@ const Hop = lazy(() => import("./hop/HopGate"));
 // stop the page from opening. A missing script still fails on its own.
 window.addEventListener("vite:preloadError", (e) => e.preventDefault());
 const path = window.location.pathname.replace(/\/+$/, "") || "/";
-// The HOP counter is an installable app that works offline.
-if (path === "/hop") void import("./pwa").then((m) => m.setupPwa());
+// Event counters are installable apps that work offline.
+const counter = path === "/hop" || path === "/taekwondo";
+if (counter) void import("./pwa").then((m) => m.setupPwa());
 createRoot(document.getElementById("root")!).render(
   <Suspense fallback={<p role="status">Loading Busy Brewing…</p>}>
     {path === "/" ? (
       <Landing />
     ) : path === "/staff" ? (
       <Staff />
-    ) : path === "/hop" ? (
+    ) : counter ? (
       <Hop />
     ) : (
       <main>

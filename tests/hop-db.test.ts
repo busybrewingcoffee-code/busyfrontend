@@ -221,3 +221,36 @@ describe("HOP checkout", () => {
     expect((await mv(4, "Queued")).status).toBe("Queued");
   });
 });
+
+describe("Taekwondo event (data-only migration)", () => {
+  it("has the final printed menu and prices", async () => {
+    const r = (
+      await db.query(
+        "select category, count(*)::int n, min(price_paise)::int lo, max(price_paise)::int hi from menu_items where event='taekwondo' group by 1 order by 1",
+      )
+    ).rows;
+    expect(Object.fromEntries(r.map((x: any) => [x.category, [x.n, x.lo, x.hi]]))).toEqual({
+      "Add-ons": [7, 4000, 9900],
+      Classic: [5, 22900, 22900],
+      "Hot Chocolate": [1, 19900, 19900],
+      Matcha: [4, 28900, 28900],
+      Mocktails: [4, 19900, 19900],
+      Signature: [7, 23900, 23900],
+    });
+  });
+  it("prices an order with protein + shot + syrup and numbers tickets from 1", async () => {
+    const id = await order(
+      [line(202, "Iced"), line(250), line(251), line(211, "Hot"), line(252)],
+      undefined,
+      "taekwondo",
+    );
+    const o = (
+      await db.query("select event, ticket_no, total_paise from orders where id=$1", [id])
+    ).rows[0];
+    expect(o).toEqual({ event: "taekwondo", ticket_no: 1, total_paise: (229 + 99 + 50 + 239 + 40) * 100 });
+  });
+  it("keeps events apart: HOP items can't be ordered at Taekwondo", async () => {
+    await expect(order([line(100, "Hot")], undefined, "taekwondo")).rejects.toThrow(/unavailable/);
+    await expect(order([line(220, "Iced")], undefined, "taekwondo")).rejects.toThrow(/serving option/);
+  });
+});

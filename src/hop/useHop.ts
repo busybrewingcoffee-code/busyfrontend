@@ -52,10 +52,10 @@ const message = (e: unknown) =>
     ? String(e.message)
     : "Connection lost. Please retry.";
 const keys = (u: string) => ({
-  snapshot: `hop-snapshot:${u}`,
-  tags: `hop-tags:${u}`,
-  counter: `hop-tag-counter:${u}`,
-  legacy: `hop-pending-${u}`,
+  snapshot: `${EVENT}-snapshot:${u}`,
+  tags: `${EVENT}-tags:${u}`,
+  counter: `${EVENT}-tag-counter:${u}`,
+  legacy: `${EVENT}-pending-${u}`,
 });
 /** Wait this long for the server before treating a new order as saved offline. */
 export const QUICK_SAVE_MS = 2500;
@@ -547,7 +547,7 @@ export function useHop(userId: string) {
         syncAgain.current = false;
         // One tab at a time sends the queue; the others just show it.
         if (navigator.locks)
-          await navigator.locks.request(`hop-sync:${userId}`, { ifAvailable: true }, (lock) =>
+          await navigator.locks.request(`${EVENT}-sync:${userId}`, { ifAvailable: true }, (lock) =>
             lock ? passRef.current() : undefined,
           );
         else await passRef.current();

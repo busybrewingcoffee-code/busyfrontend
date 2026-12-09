@@ -9,6 +9,7 @@ const PUBLIC_SHELL = [
   "brand.jpg",
   "brand-logo.png",
   "manifest.webmanifest",
+  "manifest-taekwondo.webmanifest",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/maskable-512.png",
