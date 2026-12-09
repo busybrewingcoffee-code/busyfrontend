@@ -4,6 +4,7 @@ import { supabase } from "../supabase";
 import { listOps } from "../offline/idb";
 import HopApp from "./HopApp";
 import { Logo } from "./HopArt";
+import { CURRENT } from "./events";
 import { classify } from "./outbox";
 import "./hop.css";
 
@@ -37,7 +38,7 @@ export default function HopGate() {
     [busy, setBusy] = useState(false),
     [waiting, setWaiting] = useState(0);
   useEffect(() => {
-    document.title = "Busy Brewing · Horn OK Please";
+    document.title = `Busy Brewing · ${CURRENT.name}`;
     if (!supabase) {
       setChecking(false);
       return;
@@ -166,16 +167,20 @@ export default function HopGate() {
   if (user && allowed) return <HopApp userId={user} />;
   return (
     <main className="hop h-auth">
-      <div className="h-stripe" aria-hidden="true" />
       <section className="h-auth-card">
         <Logo full className="h-logo-full" />
-        <em>The Season Between</em>
-        <p>Horn OK Please · staff counter</p>
+        <p className="h-eyebrow">{CURRENT.name.toUpperCase()}</p>
+        <h1>
+          A little busy.
+          <br />
+          Welcome back.
+        </h1>
+        <p>Sign in to open the counter.</p>
         {!supabase ? (
           <p role="alert">Workspace connection is not configured yet.</p>
         ) : user ? (
-          <button className="h-confirm" onClick={() => supabase!.auth.signOut()}>
-            <span>Sign out</span>
+          <button className="h-primary" onClick={() => supabase!.auth.signOut()}>
+            Sign out
           </button>
         ) : (
           <form onSubmit={login}>
@@ -187,8 +192,8 @@ export default function HopGate() {
               Password
               <input name="password" type="password" autoComplete="current-password" required />
             </label>
-            <button className="h-confirm" disabled={busy}>
-              <span>{busy ? "Signing in…" : "Open the counter"}</span>
+            <button className="h-primary" disabled={busy}>
+              {busy ? "Signing in…" : "Open the counter"}
             </button>
           </form>
         )}

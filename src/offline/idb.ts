@@ -1,3 +1,4 @@
+import { CURRENT } from "../hop/events";
 // Durable browser storage for working offline (IndexedDB).
 //  - "ops": the offline queue. One record per operation, so two open tabs can
 //    never overwrite each other's orders.
@@ -6,9 +7,12 @@
 // `isDurable()` returns false so the UI can warn that offline orders won't
 // survive a reload.
 
-const NAME = "busy-brewing-offline";
+// One database per event, so a queued order can never sync into another event.
+// HOP keeps its original name so orders already saved on devices still sync.
+const SUFFIX = CURRENT.id === "hop" ? "" : `-${CURRENT.id}`;
+const NAME = `busy-brewing-offline${SUFFIX}`;
 const VERSION = 1;
-const CHANNEL = "busy-brewing-offline";
+const CHANNEL = `busy-brewing-offline${SUFFIX}`;
 type StoreName = "ops" | "kv";
 
 let opening: Promise<IDBDatabase | null> | undefined;

@@ -1,0 +1,32 @@
+{
+  "name": "Busy Brewing \u00b7 Taekwondo",
+  "short_name": "Busy Brewing",
+  "description": "Busy Brewing staff counter. Takes orders with or without internet.",
+  "id": "/taekwondo",
+  "start_url": "/taekwondo",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#fbf5ec",
+  "theme_color": "#fffdf9",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

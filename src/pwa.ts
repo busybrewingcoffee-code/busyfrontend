@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { CURRENT } from "./hop/events";
 
 // Makes the staff counter an installable app that opens without internet.
 // Only /hop opts in: the public landing page stays a plain website.
@@ -14,7 +15,7 @@ function addHead() {
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
     document.head.append(el);
   };
-  add("link", { rel: "manifest", href: "/manifest.webmanifest" });
+  add("link", { rel: "manifest", href: CURRENT.manifest });
   add("link", { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" });
   add("meta", { name: "mobile-web-app-capable", content: "yes" });
   add("meta", { name: "apple-mobile-web-app-capable", content: "yes" });

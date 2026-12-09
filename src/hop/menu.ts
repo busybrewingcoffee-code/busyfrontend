@@ -1,4 +1,6 @@
-export const EVENT = "hop";
+import { CURRENT } from "./events";
+
+export const EVENT = CURRENT.id;
 export type Temperature = "Hot" | "Iced";
 export type HopItem = {
   id: number;
@@ -9,15 +11,7 @@ export type HopItem = {
   price: number;
   options: string[];
 };
-export const categories = [
-  "All",
-  "Standard",
-  "Signature",
-  "Seasonal",
-  "Non-coffee",
-  "Matcha",
-  "Mocktails",
-];
+export const categories = CURRENT.categories;
 export const ADDONS = "Add-ons";
 export const isAddon = (i: { category: string }) => i.category === ADDONS;
 const TEMPS = ["Hot", "Iced"];
@@ -58,3 +52,6 @@ export const uuid = (): string => {
   const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
+
+// Drinks the event's printed menu features.
+export const picks = new Set(CURRENT.picks);
